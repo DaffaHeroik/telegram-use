@@ -1,178 +1,128 @@
-# telegram-use — Telegram for AI agents
+# telegram-use
 
-**Browser Use for Telegram.** MCP server yang mengubah Telegram menjadi tools
-yang bisa dipanggil AI agent — baca ribuan chat dalam hitungan detik, kirim
-pesan, dan otomatis tau chat mana yang harus ditangani dulu.
+**Telegram MTProto tools for AI agents.** `telegram-use` is a local MCP server built on Telethon. It can read Telegram chats and messages through the logged-in account you configure, and optionally exposes account-level actions when you explicitly enable them.
 
-Agent tidak perlu menginstall Telethon, pegang session, atau pusing dengan
-MTProto. Panggil `read_chat`, dapat JSON. Itu saja.
+> **Status:** This repository is being maintained again. Review the security notes and test it with a non-critical account or read-only configuration before relying on it. Telegram behavior and rate limits can change; no performance figure is guaranteed.
 
-## Kenapa ini ada
+## Features
 
-Telegram Web butuh scroll+render per chat — 1000 pesan = 5–10 menit. Bot API
-tidak bisa membaca chat pribadi. telegram-use menarik langsung dari **MTProto**
-(protokol resmi Telegram), sekaligus menambah **layer kecerdasan** yang
-dimiliki oleh keduanya: token budget, thread utuh, triage otomatis, dan sandbox.
+- Read chat lists, chat history, search messages, and request per-chat digests.
+- Batch chat reads and agent helpers for bounded reads, threads, and triage.
+- Optional send/edit/delete/forward/file/read-status actions, disabled by default.
+- Local MCP stdio server; credentials and session files stay on your machine.
+
+## Requirements
+
+- Python 3.11 or newer.
+- A Telegram API ID and API hash from [my.telegram.org](https://my.telegram.org).
+- A Telethon user session. This project acts as a **user client**, not a Telegram Bot API client.
 
 ## Install
 
 ```bash
 git clone https://github.com/DaffaHeroik/telegram-use.git
 cd telegram-use
-pip install telethon
-python3 setup_check.py
+python3 -m venv .venv
+source .venv/bin/activate             # Windows PowerShell: .venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
 ```
 
-Anda butuh:
-
-1. **API credentials** — dapatkan di my.telegram.org (gratis, 2 menit).
-   Simpan ke dalam file, contoh `~/.tg/telegram.env`:
-   ```
-   TG_API_ID=123456
-   TG_API_HASH=abcdef0123456789abcdef0123456789
-   ```
-2. **Session** — login sekali dengan Telethon:
-   ```bash
-   python3 -c "
-   from telethon.sync import TelegramClient
-   c = TelegramClient('~/.tg/session', 123456, 'your_api_hash')
-   c.start()  # akan minta nomor HP + kode login
-   "
-   ```
-
-Setelah itu, jalankan MCP server:
+Create a private credentials file and keep it outside the repository:
 
 ```bash
-python3 server.py serve
+mkdir -p "$HOME/.config/telegram-use"
+chmod 700 "$HOME/.config/telegram-use"
+cat > "$HOME/.config/telegram-use/telegram.env" <<'EOF_ENV'
+TG_API_ID=your_api_id
+TG_API_HASH=your_api_hash
+EOF_ENV
+chmod 600 "$HOME/.config/telegram-use/telegram.env"
 ```
 
-## Config
+Set the environment and create the Telethon session interactively:
 
-Wajib:
+```bash
+export TG_ENV_FILE="$HOME/.config/telegram-use/telegram.env"
+export TG_SESSION_PATH="$HOME/.config/telegram-use/session"
+python -c 'import os; from telethon.sync import TelegramClient; from pathlib import Path; e=dict(line.strip().split("=", 1) for line in Path(os.environ["TG_ENV_FILE"]).read_text().splitlines() if "=" in line and not line.lstrip().startswith("#")); c=TelegramClient(os.environ["TG_SESSION_PATH"], int(e["TG_API_ID"]), e["TG_API_HASH"]); c.start(); c.disconnect()'
+python setup_check.py
+```
 
-| Env | Isi |
-|---|---|---|
-| `TG_ENV_FILE` | path ke file berisi `TG_API_ID` / `TG_API_HASH` |
-| `TG_SESSION_PATH` | path session Telethon (tanpa ekstensi `.session`) |
+The first login prompts for your phone number and Telegram login code. Never commit or share the `.session` file, API hash, or login code. Treat the session file as account access.
 
-Opsional:
+## Run
 
-| Env | Default | Kegunaan |
-|---|---|---|
-| `TG_CACHE_DIR` | `./cache` | lokasi cache |
-| `TG_CACHE_TTL` | `300` | umur cache (detik) — repeat query gratis |
-| `TG_ALLOW_SEND` | `0` | set `1` untuk mengaktifkan mutating actions |
-| `TG_SANDBOX` | `0` | set `1` — mutating action hanya ke whitelist |
-| `TG_SAFE_PEERS` | (kosong) | peer whitelist, contoh `me,123456789` |
+Start the MCP stdio server from your client configuration:
 
-## Tools (16)
+```bash
+python server.py serve
+```
 
-**Baca** (jalan tanpa env tambahan):
-
-| Tool | Kegunaan |
-|---|---|
-| `me` | identitas akun yang login |
-| `list_chats` | daftar chat (id, nama, tipe, username) |
-| `read_chat` | N pesan terakhir dari 1 peer |
-| `batch_read` | banyak chat sekaligus (paralel) |
-| `search_messages` | pencarian substring lintas chat |
-| `digest` | ringkasan per-chat (token-efficient) |
-| `chat_info` | info lengkap 1 chat (bio, member count) |
-
-**Tulis** (butuh `TG_ALLOW_SEND=1`):
-
-| Tool | Kegunaan |
-|---|---|---|
-| `send_message` | kirim teks (`reply_to`, `silent`) |
-| `edit_message` | edit pesan sendiri |
-| `delete_messages` | hapus pesan (revoke) — ambil beberapa ID sekaligus |
-| `forward_messages` | teruskan ke chat lain |
-| `send_file` | kirim file/media dari disk |
-| `mark_read` | tandai chat sudah dibaca |
-
-**Cerdas** (layer agent — lihat "Kenapa bukan Telethon saja"):
-
-| Tool | Kegunaan |
-|---|---|
-| `smart_read` | baca sampai token budget + `next_page_hint` |
-| `thread` | satu pembicaraan utuh: reply chain ke atas + semua reply |
-| `digest2` | triase inbox: klassifikasi (urgent/question/task/support/mention) + prioritas |
-
-## Performance
-
-MTProto persistent connection, batching paralel, dan cache:
-
-| Operasi | Cold | Cached (5 menit) |
-|---|---|---|
-| list_chats (44 chat) | 0.10s | — |
-| 500 pesan dari 1 chat | 0.97s | — |
-| 2000 pesan dari 1 chat | ~1s | — |
-| full history 3546 pesan (6 bulan) | 53.5s | — |
-| 20 chat paralel × 20 pesan | 0.06s | — |
-| batch_read top 20 | 0.47s | **0.0005s (1000x)** |
-| digest top 10 | 0.13s | **0.0002s** |
-| kirim 1 pesan | **0.027s** | — |
-
-Batasannya adalah rate limit Telegram, bukan kode. Yang membuatnya cepat:
-baca paralel `asyncio.gather`, koneksi TCP persistent, dan cache 5 menit.
-
-## Kenapa bukan Telethon saja?
-
-MTProto hanya memberikan pipa, bukan otak. Telethon memberi Anda object
-berantakan, tidak ada token budget, thread harus dirakit manual, tidak ada
-safety rail. telegram-use menambahkan:
-
-1. **Token budget** — setiap response dipotong sesuai `max_tokens`. Lihat
-   `next_page_hint` untuk halaman berikutnya tanpa re-fetch.
-2. **Thread utuh** — `thread` menelusuri reply chain ke atas + mengumpulkan
-   semua reply. Satu pembicaraan, tidak berantakan.
-3. **Triage otomatis** — `digest2` menandai setiap chat (urgent / question /
-   task / support / mention) lalu diurutkan. Agent langsung tahu chat mana
-   yang urgent.
-4. **Sandbox** — `TG_SANDBOX=1` + `TG_SAFE_PEERS=me,123` membatasi mutating
-   action hanya ke whitelist. Bawaan, tidak perlu kode tambahan.
-
-## Config MCP
-
-OpenCode / Hermes / Claude Desktop / Cursor — sama saja:
+Example client config shape (adapt the keys to your MCP client):
 
 ```json
 {
-  "mcp": {
+  "mcpServers": {
     "telegram-use": {
-      "type": "local",
-      "command": ["/path/to/telegram-use/server.py", "serve"],
+      "command": "/absolute/path/to/telegram-use/.venv/bin/python",
+      "args": ["/absolute/path/to/telegram-use/server.py", "serve"],
       "env": {
-        "TG_ENV_FILE": "/home/you/.tg/telegram.env",
-        "TG_SESSION_PATH": "/home/you/.tg/session",
-        "TG_ALLOW_SEND": "1",
-        "TG_SANDBOX": "1",
-        "TG_SAFE_PEERS": "me"
-      },
-      "enabled": true
+        "TG_ENV_FILE": "/home/you/.config/telegram-use/telegram.env",
+        "TG_SESSION_PATH": "/home/you/.config/telegram-use/session"
+      }
     }
   }
 }
 ```
 
-## Gotcha
+For a local read-only smoke check after setup:
 
-Telethon mem-pin event loop setelah terhubung — MCP server harus menjalankan
-semua pemanggilan tool melalui *persistent* `asyncio` loop
-(`run_until_complete`), tidak pernah `asyncio.run()` per panggilan. Melanggarnya
-memberikan "event loop must not change after connection" pada panggilan kedua.
+```bash
+python server.py call me '{}'
+python server.py call list_chats '{"limit":5}'
+```
 
-## Bahaya / tanggung jawab
+## Configuration
 
-Ini userbot: mutating action berjalan sebagai **akun Telegram Anda**.
-`TG_ALLOW_SEND=1` membuka kemampuan kirim. Aktifkan sandbox saat Agent bisa
-memutuskan sendiri tujuannya. Segala tanggung jawab ada pada pengguna.
+Required environment variables:
 
-## Tech
+| Variable | Meaning |
+|---|---|
+| `TG_ENV_FILE` | File containing `TG_API_ID` and `TG_API_HASH`. |
+| `TG_SESSION_PATH` | Telethon session path without the `.session` suffix. |
 
-Python 3.11+, Telethon (MTProto), zero dependency lain. Read-only secara
-default; write hanya jika diaktifkan secara eksplisit.
+Optional:
+
+| Variable | Default | Meaning |
+|---|---:|---|
+| `TG_CACHE_DIR` | `./cache` | Local response-cache directory. |
+| `TG_CACHE_TTL` | `300` | Cache lifetime in seconds. |
+| `TG_ALLOW_SEND` | `0` | Must be `1` to enable mutating actions. Keep unset for read-only use. |
+| `TG_SANDBOX` | `0` | Enable the peer allowlist guard for mutating actions. |
+| `TG_SAFE_PEERS` | empty | Comma-separated allowed peer IDs/usernames when sandbox is enabled. |
+
+## Tools
+
+The server advertises tools including `me`, `list_chats`, `read_chat`, `batch_read`, `search_messages`, `digest`, `chat_info`, `smart_read`, `thread`, and `digest2`. It also includes `send_message`, `edit_message`, `delete_messages`, `forward_messages`, `send_file`, and `mark_read`; these write or change account state and are guarded by `TG_ALLOW_SEND=1` in the code. See [`server.py`](server.py) for the live schemas and full tool list.
+
+## Security and responsible use
+
+- This is a **user-client** integration: it can access data available to the configured Telegram account. Use it only with an account you control and in accordance with Telegram's terms and applicable law.
+- Keep API credentials and `.session` files private, use restrictive file permissions, and never put them in source control, logs, or prompts.
+- Start with `TG_ALLOW_SEND` unset. Enabling it permits account actions such as sending, editing, deleting, forwarding, and marking messages read. Review each requested action and destination carefully.
+- `TG_SANDBOX=1` and `TG_SAFE_PEERS` are additional controls, not a substitute for checking the code and action. Test their behavior before relying on them.
+- Protect MCP client access: tools may expose private messages, contact details, and account metadata to that client.
+- Respect Telegram rate limits and stop if Telegram returns flood-wait or account warnings. This project makes no guarantee of avoiding restrictions.
+
+## Development
+
+```bash
+python -m compileall -q .
+```
+
+Issues and pull requests are welcome. Please include the Python version and a minimal reproduction, and do not attach credentials, message contents, or session files.
 
 ## License
 
-MIT
+MIT. See [`LICENSE`](LICENSE).
